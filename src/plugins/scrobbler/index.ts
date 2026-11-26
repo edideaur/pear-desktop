@@ -4,6 +4,8 @@ import { createPlugin } from '@/utils';
 import { backend } from './main';
 import { onMenu } from './menu';
 
+export type LastFmScrobblerName = 'lastfm' | 'sonosphere';
+
 export interface ScrobblerPluginConfig {
   enabled: boolean;
   /**
@@ -47,6 +49,12 @@ export interface ScrobblerPluginConfig {
        */
       apiRoot: string;
       /**
+       * URL used for Last.fm authentication
+       *
+       * @default 'https://www.last.fm/api/auth/'
+       */
+      authUrl: string;
+      /**
        * Last.fm api key registered by @semvis123
        *
        * @default '04d76faaac8726e60988e14c105d421a'
@@ -56,6 +64,46 @@ export interface ScrobblerPluginConfig {
        * Last.fm api secret registered by @semvis123
        *
        * @default 'a5d2a36fdf64819290f6982481eaffa2'
+       */
+      secret: string;
+    };
+    sonosphere: {
+      /**
+       * Enable Sonosphere scrobbling
+       *
+       * @default false
+       */
+      enabled: boolean;
+      /**
+       * Token used for authentication
+       */
+      token: string | undefined;
+      /**
+       * Session key used for scrobbling
+       */
+      sessionKey: string | undefined;
+      /**
+       * Root of the Sonosphere API
+       *
+       * @default 'https://sonosphere.fm/2.0/'
+       */
+      apiRoot: string;
+      /**
+       * URL used for Sonosphere authentication
+       *
+       * @default 'https://sonosphere.fm/api/auth'
+       */
+      authUrl: string;
+      /**
+       * Sonosphere api key from https://sonosphere.fm/settings/applications
+       *
+       * @default ''
+       */
+      apiKey: string;
+      /**
+       * Sonosphere api secret from https://sonosphere.fm/settings/applications
+       *
+       * @default ''
        */
       secret: string;
     };
@@ -91,8 +139,18 @@ export const defaultConfig: ScrobblerPluginConfig = {
       token: undefined,
       sessionKey: undefined,
       apiRoot: 'https://ws.audioscrobbler.com/2.0/',
+      authUrl: 'https://www.last.fm/api/auth/',
       apiKey: '04d76faaac8726e60988e14c105d421a',
       secret: 'a5d2a36fdf64819290f6982481eaffa2',
+    },
+    sonosphere: {
+      enabled: false,
+      token: undefined,
+      sessionKey: undefined,
+      apiRoot: 'https://sonosphere.fm/2.0/',
+      authUrl: 'https://sonosphere.fm/api/auth',
+      apiKey: '',
+      secret: '',
     },
     listenbrainz: {
       enabled: false,

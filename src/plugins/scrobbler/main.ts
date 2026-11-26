@@ -39,9 +39,21 @@ export const backend = createBackend<
 
   toggleScrobblers(config: ScrobblerPluginConfig, window: BrowserWindow) {
     if (config.scrobblers.lastfm && config.scrobblers.lastfm.enabled) {
-      this.enabledScrobblers.set('lastfm', new LastFmScrobbler(window));
+      this.enabledScrobblers.set(
+        'lastfm',
+        new LastFmScrobbler(window, 'lastfm'),
+      );
     } else {
       this.enabledScrobblers.delete('lastfm');
+    }
+
+    if (config.scrobblers.sonosphere && config.scrobblers.sonosphere.enabled) {
+      this.enabledScrobblers.set(
+        'sonosphere',
+        new LastFmScrobbler(window, 'sonosphere'),
+      );
+    } else {
+      this.enabledScrobblers.delete('sonosphere');
     }
 
     if (

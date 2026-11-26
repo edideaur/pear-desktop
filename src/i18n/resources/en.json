@@ -777,6 +777,12 @@
             "message": "Failed to authenticate with Last.fm\nHide the popup until the next restart.",
             "title": "Authentication Failed"
           }
+        },
+        "sonosphere": {
+          "auth-failed": {
+            "message": "Failed to authenticate with Sonosphere\nHide the popup until the next restart.",
+            "title": "Authentication Failed"
+          }
         }
       },
       "menu": {
@@ -785,6 +791,9 @@
         },
         "listenbrainz": {
           "token": "Enter ListenBrainz user token"
+        },
+        "sonosphere": {
+          "api-settings": "Sonosphere API Settings"
         },
         "scrobble-alternative-title": "Use alternative titles",
         "scrobble-alternative-artist": "Use alternative artists",
@@ -801,6 +810,10 @@
             "label": "Enter your ListenBrainz user token:",
             "title": "ListenBrainz token"
           }
+        },
+        "sonosphere": {
+          "api-key": "Sonosphere API key",
+          "api-secret": "Sonosphere API secret"
         }
       }
     },

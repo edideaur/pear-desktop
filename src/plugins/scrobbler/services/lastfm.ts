@@ -6,7 +6,7 @@ import { t } from '@/i18n';
 
 import { ScrobblerBase } from './base';
 
-import type { ScrobblerPluginConfig } from '../index';
+import type { LastFmScrobblerName, ScrobblerPluginConfig } from '../index';
 import type { SetConfType } from '../main';
 import type { SongInfo } from '@/providers/song-info';
 
@@ -28,17 +28,23 @@ interface LastFmSongData {
   api_sig?: string;
 }
 
+type LastFmScrobblerConfig =
+  ScrobblerPluginConfig['scrobblers'][LastFmScrobblerName];
+
 export class LastFmScrobbler extends ScrobblerBase {
   mainWindow: BrowserWindow;
+  private readonly scrobbler: LastFmScrobblerName;
+  private authPromise: Promise<boolean> | undefined;
 
-  constructor(mainWindow: BrowserWindow) {
+  constructor(mainWindow: BrowserWindow, scrobbler: LastFmScrobblerName) {
     super();
 
     this.mainWindow = mainWindow;
+    this.scrobbler = scrobbler;
   }
 
   override isSessionCreated(config: ScrobblerPluginConfig): boolean {
-    return !!config.scrobblers.lastfm.sessionKey;
+    return !!config.scrobblers[this.scrobbler].sessionKey;
   }
 
   override async createSession(
@@ -46,26 +52,16 @@ export class LastFmScrobbler extends ScrobblerBase {
     setConfig: SetConfType,
   ): Promise<ScrobblerPluginConfig> {
     // Get and store the session key
-    const data = {
-      api_key: config.scrobblers.lastfm.apiKey,
-      format: 'json',
-      method: 'auth.getsession',
-      token: config.scrobblers.lastfm.token,
-    };
-    const apiSignature = createApiSig(data, config.scrobblers.lastfm.secret);
-    const response = await net.fetch(
-      `${config.scrobblers.lastfm.apiRoot}${createQueryString(data, apiSignature)}`,
-    );
-    const json = (await response.json()) as {
-      error?: string;
-      session?: {
-        key: string;
-      };
-    };
+    const scrobbler = config.scrobblers[this.scrobbler];
+    if (scrobbler.sessionKey) {
+      setConfig(config);
+      return config;
+    }
+    const json = await getSession(scrobbler);
     if (json.error) {
-      config.scrobblers.lastfm.token = await createToken(config);
+      scrobbler.token = await createToken(scrobbler);
       // If is successful, we need retry the request
-      authenticate(config, this.mainWindow).then((it) => {
+      this.authenticate(scrobbler).then((it) => {
         if (it) {
           this.createSession(config, setConfig);
         } else {
@@ -75,7 +71,7 @@ export class LastFmScrobbler extends ScrobblerBase {
       });
     }
     if (json.session) {
-      config.scrobblers.lastfm.sessionKey = json.session.key;
+      scrobbler.sessionKey = json.session.key;
     }
     setConfig(config);
     return config;
@@ -86,7 +82,7 @@ export class LastFmScrobbler extends ScrobblerBase {
     config: ScrobblerPluginConfig,
     setConfig: SetConfType,
   ): void {
-    if (!config.scrobblers.lastfm.sessionKey) {
+    if (!config.scrobblers[this.scrobbler].sessionKey) {
       return;
     }
 
@@ -102,7 +98,7 @@ export class LastFmScrobbler extends ScrobblerBase {
     config: ScrobblerPluginConfig,
     setConfig: SetConfType,
   ): void {
-    if (!config.scrobblers.lastfm.sessionKey) {
+    if (!config.scrobblers[this.scrobbler].sessionKey) {
       return;
     }
 
@@ -122,8 +118,9 @@ export class LastFmScrobbler extends ScrobblerBase {
     data: LastFmData,
     setConfig: SetConfType,
   ): Promise<void> {
+    const scrobbler = config.scrobblers[this.scrobbler];
     // This sends a post request to the api, and adds the common data
-    if (!config.scrobblers.lastfm.sessionKey) {
+    if (!scrobbler.sessionKey) {
       await this.createSession(config, setConfig);
     }
 
@@ -142,16 +139,16 @@ export class LastFmScrobbler extends ScrobblerBase {
       duration: songInfo.songDuration,
       artist: artist,
       ...(songInfo.album ? { album: songInfo.album } : undefined), // Will be undefined if current song is a video
-      api_key: config.scrobblers.lastfm.apiKey,
-      sk: config.scrobblers.lastfm.sessionKey,
+      api_key: scrobbler.apiKey,
+      sk: scrobbler.sessionKey,
       format: 'json',
       ...data,
     };
 
-    postData.api_sig = createApiSig(postData, config.scrobblers.lastfm.secret);
+    postData.api_sig = createApiSig(postData, scrobbler.secret);
     const formData = createFormData(postData);
     net
-      .fetch('https://ws.audioscrobbler.com/2.0/', {
+      .fetch(scrobbler.apiRoot, {
         method: 'POST',
         body: formData,
       })
@@ -165,9 +162,9 @@ export class LastFmScrobbler extends ScrobblerBase {
         }) => {
           if (error?.response?.data?.error === 9) {
             // Session key is invalid, so remove it from the config and reauthenticate
-            config.scrobblers.lastfm.sessionKey = undefined;
-            config.scrobblers.lastfm.token = await createToken(config);
-            authenticate(config, this.mainWindow).then((it) => {
+            scrobbler.sessionKey = undefined;
+            scrobbler.token = await createToken(scrobbler);
+            this.authenticate(scrobbler).then((it) => {
               if (it) {
                 this.createSession(config, setConfig);
               } else {
@@ -180,6 +177,88 @@ export class LastFmScrobbler extends ScrobblerBase {
           }
         },
       );
+  }
+
+  private authenticate(config: LastFmScrobblerConfig): Promise<boolean> {
+    if (!this.authPromise) {
+      this.authPromise = new Promise<boolean>((resolve) => {
+        let authSucceeded = false;
+        const url = `${config.authUrl}?api_key=${config.apiKey}&token=${config.token}`;
+        const browserWindow = new BrowserWindow({
+          width: 500,
+          height: 600,
+          show: false,
+          webPreferences: {
+            nodeIntegration: false,
+          },
+          autoHideMenuBar: true,
+          parent: this.mainWindow,
+          minimizable: false,
+          maximizable: false,
+          paintWhenInitiallyHidden: true,
+          modal: true,
+          center: true,
+        });
+        browserWindow.loadURL(url).then(() => {
+          browserWindow.show();
+          if (this.scrobbler === 'sonosphere') {
+            const interval = setInterval(async () => {
+              try {
+                const session = (await getSession(config)).session;
+                if (session) {
+                  config.sessionKey = session.key;
+                  clearInterval(interval);
+                  authSucceeded = true;
+                  resolve(true);
+                  browserWindow.close();
+                }
+              } catch {
+                // Wait for the next attempt
+              }
+            }, 2000);
+            browserWindow.on('closed', () => clearInterval(interval));
+          } else {
+            const authHostname = new URL(config.authUrl).hostname;
+            browserWindow.webContents.on('did-navigate', async (_, newUrl) => {
+              const url = URL.parse(newUrl);
+              if (url?.hostname.endsWith(authHostname)) {
+                if (url.pathname === '/api/auth') {
+                  const isApproveScreen =
+                    (await browserWindow.webContents.executeJavaScript(
+                      "!!document.getElementsByName('confirm').length",
+                    )) as boolean;
+                  // successful authentication
+                  if (!isApproveScreen) {
+                    authSucceeded = true;
+                    resolve(true);
+                    browserWindow.close();
+                  }
+                } else if (url.pathname === '/api/None') {
+                  resolve(false);
+                  browserWindow.close();
+                }
+              }
+            });
+          }
+          browserWindow.on('closed', () => {
+            if (!authSucceeded) {
+              dialog.showMessageBox({
+                title: t(
+                  `plugins.scrobbler.dialog.${this.scrobbler}.auth-failed.title`,
+                ),
+                message: t(
+                  `plugins.scrobbler.dialog.${this.scrobbler}.auth-failed.message`,
+                ),
+                type: 'error',
+              });
+              resolve(false);
+            }
+            this.authPromise = undefined;
+          });
+        });
+      });
+    }
+    return this.authPromise;
   }
 }
 
@@ -229,11 +308,30 @@ const createApiSig = (parameters: LastFmSongData, secret: string) => {
   return sig;
 };
 
+const getSession = async (config: LastFmScrobblerConfig) => {
+  const data = {
+    api_key: config.apiKey,
+    format: 'json',
+    method: 'auth.getsession',
+    token: config.token,
+  };
+  const apiSignature = createApiSig(data, config.secret);
+  const response = await net.fetch(
+    `${config.apiRoot}${createQueryString(data, apiSignature)}`,
+  );
+  return (await response.json()) as {
+    error?: string;
+    session?: {
+      key: string;
+    };
+  };
+};
+
 const createToken = async ({
-  scrobblers: {
-    lastfm: { apiKey, apiRoot, secret },
-  },
-}: ScrobblerPluginConfig) => {
+  apiKey,
+  apiRoot,
+  secret,
+}: LastFmScrobblerConfig) => {
   // Creates and stores the auth token
   const data: {
     method: string;
@@ -250,74 +348,4 @@ const createToken = async ({
   );
   const json = (await response.json()) as Record<string, string>;
   return json?.token;
-};
-
-let authWindowOpened = false;
-let latestAuthResult = false;
-
-const authenticate = async (
-  config: ScrobblerPluginConfig,
-  mainWindow: BrowserWindow,
-) => {
-  return new Promise<boolean>((resolve) => {
-    if (!authWindowOpened) {
-      authWindowOpened = true;
-      const url = `https://www.last.fm/api/auth/?api_key=${config.scrobblers.lastfm.apiKey}&token=${config.scrobblers.lastfm.token}`;
-      const browserWindow = new BrowserWindow({
-        width: 500,
-        height: 600,
-        show: false,
-        webPreferences: {
-          nodeIntegration: false,
-        },
-        autoHideMenuBar: true,
-        parent: mainWindow,
-        minimizable: false,
-        maximizable: false,
-        paintWhenInitiallyHidden: true,
-        modal: true,
-        center: true,
-      });
-      browserWindow.loadURL(url).then(() => {
-        browserWindow.show();
-        browserWindow.webContents.on('did-navigate', async (_, newUrl) => {
-          const url = URL.parse(newUrl);
-          if (url?.hostname.endsWith('last.fm')) {
-            if (url.pathname === '/api/auth') {
-              const isApproveScreen =
-                (await browserWindow.webContents.executeJavaScript(
-                  "!!document.getElementsByName('confirm').length",
-                )) as boolean;
-              // successful authentication
-              if (!isApproveScreen) {
-                resolve(true);
-                latestAuthResult = true;
-                browserWindow.close();
-              }
-            } else if (url.pathname === '/api/None') {
-              resolve(false);
-              latestAuthResult = false;
-              browserWindow.close();
-            }
-          }
-        });
-        browserWindow.on('closed', () => {
-          if (!latestAuthResult) {
-            dialog.showMessageBox({
-              title: t('plugins.scrobbler.dialog.lastfm.auth-failed.title'),
-              message: t('plugins.scrobbler.dialog.lastfm.auth-failed.message'),
-              type: 'error',
-            });
-          }
-          authWindowOpened = false;
-        });
-      });
-    } else {
-      // wait for the previous window to close
-      while (authWindowOpened) {
-        // wait
-      }
-      resolve(latestAuthResult);
-    }
-  });
 };
